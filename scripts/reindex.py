@@ -10,7 +10,7 @@ import sys
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from config.settings import COLLECTION_NAME
-from embeddings.embedder import embed_text
+from embeddings.embedder import embed_texts
 from ingestion.chunk_documents import chunk_documents
 from ingestion.document_loader import load_documents
 from vector_db.qdrant_store import create_client
@@ -52,10 +52,11 @@ def reindex(client, collection_name):
         return
 
     print("Embedding chunks...")
+    embeddings = embed_texts([chunk["text"] for chunk in chunks])
     points = [
         PointStruct(
             id=i,
-            vector=embed_text(chunk["text"]).tolist(),
+            vector=embeddings[i].tolist(),
             payload={
                 "text": chunk["text"],
                 "source": chunk["source"],

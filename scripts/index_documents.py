@@ -1,6 +1,6 @@
 from ingestion.document_loader import load_documents
 from ingestion.chunk_documents import chunk_documents
-from embeddings.embedder import embed_text
+from embeddings.embedder import embed_texts
 from vector_db.qdrant_store import (
     create_client,
     COLLECTION_NAME
@@ -19,15 +19,16 @@ chunks = chunk_documents(documents)
 
 print(f"Total chunks: {len(chunks)}")
 
+print("Embedding chunks...")
+embeddings = embed_texts([chunk["text"] for chunk in chunks])
+
 points = []
 
 for i, chunk in enumerate(chunks):
-    embedding = embed_text(chunk["text"])
-
     points.append(
         PointStruct(
             id=i,
-            vector=embedding.tolist(),
+            vector=embeddings[i].tolist(),
             payload={
                 "text": chunk["text"],
                 "source": chunk["source"],

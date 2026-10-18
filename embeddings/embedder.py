@@ -20,3 +20,12 @@ def embed_text(text):
     embedding = get_embedding_model().encode(text)
 
     return embedding
+
+
+def embed_texts(texts, batch_size=32):
+    """
+    Convert a list of texts to embedding vectors in batches.
+    """
+    return get_embedding_model().encode(
+        texts, batch_size=batch_size, show_progress_bar=True
+    )
