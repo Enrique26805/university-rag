@@ -9,3 +9,4 @@ COLLECTION_NAME = "ai_ml_knowledge_base"
 
 # Retrieval
 TOP_K = 3
+RERANK_CANDIDATES = 10

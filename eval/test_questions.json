@@ -1,0 +1,62 @@
+[
+  {
+    "question": "What error rate did the ensemble of residual networks achieve on the ImageNet test set?",
+    "expected_source": "1512.03385v1.pdf"
+  },
+  {
+    "question": "What problem does residual learning address by having stacked layers fit a residual mapping instead of a desired underlying mapping directly?",
+    "expected_source": "1512.03385v1.pdf"
+  },
+  {
+    "question": "How many identical layers are stacked in the Transformer's encoder and decoder?",
+    "expected_source": "1706.03762v7.pdf"
+  },
+  {
+    "question": "What BLEU score does the Transformer (big) model achieve on the WMT 2014 English-to-German translation task?",
+    "expected_source": "1706.03762v7.pdf"
+  },
+  {
+    "question": "For a convolution with kernel size K, what does the receptive field of each output element depend on?",
+    "expected_source": "lecture_5.pdf"
+  },
+  {
+    "question": "What neuroscience finding about topographic mapping in the visual cortex is discussed as historical background for convolutional networks?",
+    "expected_source": "lecture_5.pdf"
+  },
+  {
+    "question": "Which convolutional network architecture was developed by Yann LeCun in the 1990s and used to read zip codes and digits?",
+    "expected_source": "convolutional-networks.md"
+  },
+  {
+    "question": "What architectural changes did ZFNet make to AlexNet's hyperparameters to win the ILSVRC 2013 competition?",
+    "expected_source": "convolutional-networks.md"
+  },
+  {
+    "question": "What convolution and pooling configuration does VGGNet use throughout its architecture?",
+    "expected_source": "convolutional-networks.md"
+  },
+  {
+    "question": "What are the three strategies described for optimizing a loss function, from random search to following the gradient?",
+    "expected_source": "optimization-1.md"
+  },
+  {
+    "question": "Why does the multiclass SVM loss function have a piecewise-linear structure when visualized?",
+    "expected_source": "optimization-1.md"
+  },
+  {
+    "question": "How does the chain rule allow gradients to be computed through compound expressions during backpropagation?",
+    "expected_source": "optimization-2.md"
+  },
+  {
+    "question": "What are the patterns in backward flow for the add, multiply, and max gates during backpropagation?",
+    "expected_source": "optimization-2.md"
+  },
+  {
+    "question": "What do the input, forget, and output gates control in an LSTM cell?",
+    "expected_source": "rnn.md"
+  },
+  {
+    "question": "Why are ordinary convolutional networks insufficient for tasks like video captioning that have variable-length inputs and outputs?",
+    "expected_source": "rnn.md"
+  }
+]
