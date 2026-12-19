@@ -99,7 +99,11 @@ export function errorFromResponse(status: number, body: unknown, retryAfter: str
       return new ApiError('unsupported', detail ?? 'That file type is not supported.', status)
     case 429: {
       const seconds = parseRetryAfter(retryAfter)
-      const wait = seconds ? ` Please wait ${seconds} second${seconds === 1 ? '' : 's'} and try again.` : ' Please wait a moment and try again.'
+      // Without Retry-After this is usually the hosting plan's daily request cap
+      // (it resets at midnight UTC), so "a moment" would be misleading.
+      const wait = seconds
+        ? ` Please wait ${seconds} second${seconds === 1 ? '' : 's'} and try again.`
+        : ' The assistant has reached its usage limit for now. Please try again later.'
       return new ApiError('rate_limited', `Too many requests.${wait}`, status, seconds)
     }
     case 502:

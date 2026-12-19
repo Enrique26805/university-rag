@@ -98,11 +98,11 @@ Configuration the deployment must provide:
 | Name | Kind | Required | Purpose |
 | ---- | ---- | -------- | ------- |
 | `ASSETS` | assets binding | yes (already in `wrangler.jsonc`) | Serves `./dist`. |
-| `API_ORIGIN` | var | yes, unless the API is implemented inside the Worker | Backend origin, e.g. a Cloudflare Tunnel hostname for the FastAPI app. `https`, no trailing slash. Without it every `/api/*` call returns 503. |
-| `API_SHARED_SECRET` | secret | recommended | Sent as `X-UniRAG-Proxy-Secret`; the backend should reject requests without it. |
-| `RATE_LIMITER` | rate limiting binding | recommended | Limits POSTs per client IP. Example in the comments of `wrangler.jsonc`. |
-| Route / custom domain | `routes` in `wrangler.jsonc` | optional | Defaults to `unirag.<account>.workers.dev`. |
-| Cloudflare Access | dashboard | optional | Put the whole hostname behind Access to keep the app private. |
+| `API_ORIGIN` | var | yes, unless the API is implemented inside the Worker | Backend origin, e.g. a free Quick Tunnel URL (`https://<random>.trycloudflare.com`) for the FastAPI app. `https`, no trailing slash. Without it every `/api/*` call returns 503. |
+| `API_SHARED_SECRET` | secret | recommended (free) | Sent as `X-UniRAG-Proxy-Secret`; the backend should reject requests without it. |
+| `RATE_LIMITER` | rate limiting binding | optional, off by default | Limits POSTs per client IP. Not needed for cost (see [Cost](#cost)). Example in the comments of `wrangler.jsonc`. |
+| Route / custom domain | `routes` in `wrangler.jsonc` | optional, off by default | Defaults to the free `unirag.<account>.workers.dev`. A custom domain needs a domain on Cloudflare, which costs money to register. |
+| Cloudflare Access | dashboard | optional, off by default | Keeps the app private, but needs a Zero Trust sign-up that asks for payment details. Not part of the free setup. |
 
 Nothing secret belongs in `VITE_*` variables or in `src/`: everything under `src/` ships to the browser.
 
@@ -116,14 +116,39 @@ browser ──► unirag Worker
                                   (or replace with in-Worker handlers)
 ```
 
-The UI never knows where the backend is. Swapping the proxy for an in-Worker implementation (Workers AI, Vectorize, R2, D1) only changes `forwardToBackend`; the frontend and the contract stay the same.
+The UI never knows where the backend is. Swapping the proxy for an in-Worker implementation (for example Workers AI and D1) only changes `forwardToBackend`; the frontend and the contract stay the same.
 
 ## Can the backend run on Cloudflare?
 
 Not as it is. `app.py` needs Python with PyTorch (`sentence-transformers` for embeddings and the cross-encoder reranker), a local on-disk Qdrant folder, and Ollama running Llama 3.1 8B. None of these run in a Worker. The two realistic options:
 
-1. **Keep the FastAPI backend where it runs** (a laptop, a VM) and expose it with a Cloudflare Tunnel; set `API_ORIGIN` to the tunnel hostname and check `X-UniRAG-Proxy-Secret` in the backend.
-2. **Port the RAG pipeline into the Worker**: Workers AI for embeddings (e.g. a 384-dimension BGE model; the index must be rebuilt, since MiniLM vectors are not compatible), reranking and the Llama 3.1 8B instruct model; Vectorize for the index; R2 for uploaded files. Return the shapes in API_CONTRACT.md.
+1. **Keep the FastAPI backend on your own machine (free, recommended).** Run it as today and expose it with a Quick Tunnel: `cloudflared tunnel --url http://localhost:8000`. That needs no Cloudflare account, no domain and no card. Set `API_ORIGIN` to the printed `https://<random>.trycloudflare.com` URL and check `X-UniRAG-Proxy-Secret` in the backend. Limits: the URL changes every time `cloudflared` restarts (redeploy with `npx wrangler deploy --var API_ORIGIN:<new url>`), the app works only while your machine is on, there is no uptime guarantee, and at most 200 requests can be in flight. A named tunnel gives a stable hostname, but its public hostname needs a domain on Cloudflare, which costs money to register.
+2. **Port the RAG pipeline into the Worker (only partly free).** Workers AI (embeddings, reranking, Llama 3.1 8B) is free up to 10,000 Neurons a day, then requests fail on the Free plan; the index would have to be rebuilt because MiniLM vectors are not compatible. Cloudflare's docs disagree on whether Vectorize works on the Free plan (its own pricing page lists free allowances; the Workers pricing page says paid plan only), so check before relying on it. Do not use R2 for uploads: activating R2 asks for a payment method. Return the shapes in API_CONTRACT.md.
+
+## Cost
+
+Checked against Cloudflare's docs on 19 Dec 2026. Everything this PR sets up runs on the **Workers Free plan with no card on file**. A Free account has no way to be billed: when a limit is hit, requests fail until the limit resets; nothing is charged. Charges only exist after upgrading to Workers Paid ($5/month minimum), which this project does not need.
+
+| Piece | Free? | Free limit | When the limit is hit |
+| ----- | ----- | ---------- | --------------------- |
+| Static assets (the app itself) | yes | unlimited requests, 20,000 files, 25 MiB per file | n/a; the app keeps loading |
+| Worker script (`/api/*` only) | yes | 100,000 requests/day (reset 00:00 UTC, 5:30 AM IST), 10 ms CPU per request, 50 subrequests per request | `/api/*` returns 429 and the UI asks the user to try again later. The page itself still loads. |
+| Vars and secrets (`API_ORIGIN`, `API_SHARED_SECRET`) | yes | 64 per Worker, 5 KB each | n/a |
+| `workers.dev` hostname | yes | | |
+| Workers Logs (`observability`) | yes on Free | 0.5 GB/day | logging stops for the day. **Off by default** because it can bill on Workers Paid; use `npx wrangler tail` for free live logs. |
+| Quick Tunnel to the backend | yes, no account needed | 200 in-flight requests, no uptime guarantee | extra requests get 429 |
+| Named Cloudflare Tunnel | yes, 1,000 tunnels per account | | but a public hostname needs a domain you pay for |
+| Rate limiting binding | no price listed in the docs | | **off by default**; not needed for cost |
+
+Things that can cost money, all optional and off by default:
+
+- **Upgrading to Workers Paid** (from $5/month, then usage). Nothing here needs it. Ignore dashboard prompts to upgrade.
+- **Cloudflare Access / Zero Trust**: the sign-up asks for payment details even on the free plan.
+- **R2**: activating it asks for a payment method.
+- **A custom domain**: registering a domain costs money.
+- **Workers AI beyond 10,000 Neurons/day** and **Vectorize** beyond its allowances: on Free they fail rather than bill; on Paid they bill.
+
+The backend itself (Python, Qdrant, Ollama) runs on your own machine at no Cloudflare cost.
 
 ## Security notes
 

@@ -14,16 +14,21 @@
     // Only API calls run the Worker script; everything else is a static asset.
     "run_worker_first": ["/api/*"]
   },
-  "observability": { "enabled": true },
+  // Off by default: Workers Logs are free on the Workers Free plan (ingestion simply
+  // stops at the daily cap), but can bill on Workers Paid. `wrangler tail` gives live
+  // logs at no cost. See "Cost" in docs/FRONTEND.md.
+  "observability": { "enabled": false },
   "workers_dev": true,
   "preview_urls": false,
   "send_metrics": false
 
+  // Everything above runs on the Workers Free plan with no card on file.
   // Deployment fills these in (see docs/FRONTEND.md and docs/API_CONTRACT.md):
   //
   // "vars": {
-  //   // Public origin of the RAG backend the Worker forwards /api/* to, e.g. a
-  //   // Cloudflare Tunnel hostname in front of the FastAPI app. No trailing slash.
+  //   // Public origin of the RAG backend the Worker forwards /api/* to, e.g. a free
+  //   // Quick Tunnel (https://<random>.trycloudflare.com) in front of the FastAPI app.
+  //   // No trailing slash.
   //   "API_ORIGIN": "https://unirag-api.example.com"
   // },
   //
@@ -31,6 +36,9 @@
   // Sent to the backend as the X-UniRAG-Proxy-Secret header so it can reject
   // traffic that did not come through this Worker.
   //
+  // Optional, off by default. Not needed for cost: on the Free plan, going over the
+  // daily request limit makes /api/* return 429 instead of billing. Cloudflare's docs
+  // do not list a price for this binding; leave it commented out for a free setup.
   // "ratelimits": [
   //   { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
   // ]

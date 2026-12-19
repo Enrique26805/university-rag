@@ -36,6 +36,11 @@ describe('errorFromResponse', () => {
     expect(error.retryAfterSeconds).toBe(30)
     expect(error.message).toContain('30 seconds')
   })
+  it('maps 429 without Retry-After (daily plan limit) to a "try later" message', () => {
+    const error = errorFromResponse(429, undefined, null)
+    expect(error.kind).toBe('rate_limited')
+    expect(error.message).toContain('try again later')
+  })
   it('shows 4xx details', () => {
     expect(errorFromResponse(413, { detail: 'Max 5 MB' }, null).message).toBe('Max 5 MB')
     expect(errorFromResponse(422, { detail: [{ msg: 'too short' }] }, null).kind).toBe('validation')

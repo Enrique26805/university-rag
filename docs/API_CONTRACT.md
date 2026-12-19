@@ -137,7 +137,7 @@ Every error is JSON with a `detail` field, like FastAPI:
 | Status | Meaning for the UI | Shows `detail`? | Retry offered |
 | ------ | ------------------ | --------------- | ------------- |
 | 400, 422 | Invalid request | yes (max 300 chars) | no |
-| 401, 403 | Not allowed (e.g. Cloudflare Access session expired, cross-site request) | no | no |
+| 401, 403 | Not allowed (e.g. cross-site request, or an expired Cloudflare Access session if Access is ever added) | no | no |
 | 404 | Feature not available | no | no |
 | 405, 411 | Bad method / missing length (client bug) | no | yes |
 | 413 | Too large | yes | no |
@@ -152,8 +152,8 @@ Network failures and client timeouts show their own messages and offer a retry.
 
 ## 7. Auth and identity
 
-- The client sends **no** `Authorization` header, API key or token. Requests go with `credentials: 'same-origin'`, so same-origin cookies (for example a Cloudflare Access session) are sent to the Worker.
-- If the site needs to be private, put **Cloudflare Access** in front of the whole hostname. It is transparent to the app. An expired session surfaces as 401/403 and the user is asked to reload.
+- The client sends **no** `Authorization` header, API key or token. Requests go with `credentials: 'same-origin'`, so same-origin cookies are sent to the Worker.
+- The default setup is public and free. Cloudflare Access could make it private and is transparent to the app (an expired session surfaces as 401/403 and the user is asked to reload), but its Zero Trust sign-up asks for payment details, so it is optional and off by default (see "Cost" in FRONTEND.md).
 - The Worker does **not** forward cookies or client auth headers to the backend. It adds:
   - `X-UniRAG-Proxy-Secret: <API_SHARED_SECRET>` when that secret is set. The backend should reject requests without the right value (constant-time compare), so only the Worker can reach it.
   - `X-Forwarded-For: <client IP>` (from `CF-Connecting-IP`) and `X-Forwarded-Proto: https`.
@@ -167,7 +167,8 @@ Network failures and client timeouts show their own messages and offer a retry.
 | Same-origin | `Sec-Fetch-Site` must be `same-origin`/`none` if present; `Origin` must equal the site's origin if present | 403 |
 | Content type | `/api/ask`: `application/json`; `POST /api/documents`: `multipart/form-data` | 415 |
 | Body size | `Content-Length` required on POST; ask ≤ 16 KiB; upload ≤ 10 MiB + 64 KiB | 411 / 413 |
-| Rate limit | if the `RATE_LIMITER` binding exists: POSTs keyed by client IP | 429, `Retry-After: 60` |
+| Rate limit | only if the optional `RATE_LIMITER` binding is configured (off by default): POSTs keyed by client IP | 429, `Retry-After: 60` |
+| Free plan daily cap | 100,000 Worker requests/day; returned by Cloudflare before the Worker runs | 429 (`Retry-After` may be missing; the UI then says to try again later) |
 | Backend not configured | `API_ORIGIN` unset | 503 |
 | Backend unreachable / slow | network error; timeout 120 s (300 s for uploads) | 502 / 504 |
 | Backend redirect | any 3xx | 502 |
