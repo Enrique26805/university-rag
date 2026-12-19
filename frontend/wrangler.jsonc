@@ -20,7 +20,33 @@
   "observability": { "enabled": false },
   "workers_dev": true,
   "preview_urls": false,
-  "send_metrics": false
+  "send_metrics": false,
+
+  // The RAG backend runs inside this Worker (worker/rag.ts): hybrid search over
+  // Vectorize (meaning) and D1 full-text search (BM25 keywords), then reranking and
+  // Llama 3.1 8B on Workers AI. With "ai" and "vectorize" present, API_ORIGIN is
+  // ignored and nothing is proxied anywhere. All three have free daily or monthly
+  // allowances; on the Free plan they fail rather than bill when one runs out.
+  "ai": { "binding": "AI" },
+  "vectorize": [
+    // Created on 19 Dec 2026 (384 dimensions, cosine).
+    { "binding": "VECTORIZE", "index_name": "unirag-chunks" }
+  ],
+  "d1_databases": [
+    // Created on 23 Dec 2026, with the chunks_fts table (FTS5, porter stemming).
+    // Schema: scripts/d1_schema.sql
+    { "binding": "DB", "database_name": "unirag-search", "database_id": "f9becf43-002f-4be5-afb2-7e416badbd55" }
+  ],
+
+  // POSTs (questions) are limited per client IP: 20 a minute. This protects the
+  // daily Workers AI allowance from one visitor using it all up.
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ]
+
+  // Secret, only while indexing (never in this file): `npx wrangler secret put ADMIN_TOKEN`.
+  // It turns on POST /api/admin/index for scripts/index_cloudflare.py. Delete it afterwards
+  // with `npx wrangler secret delete ADMIN_TOKEN` and the route disappears (404).
 
   // Everything above runs on the Workers Free plan with no card on file.
   // Deployment fills these in (see docs/FRONTEND.md and docs/API_CONTRACT.md):
@@ -36,10 +62,4 @@
   // Sent to the backend as the X-UniRAG-Proxy-Secret header so it can reject
   // traffic that did not come through this Worker.
   //
-  // Optional, off by default. Not needed for cost: on the Free plan, going over the
-  // daily request limit makes /api/* return 429 instead of billing. Cloudflare's docs
-  // do not list a price for this binding; leave it commented out for a free setup.
-  // "ratelimits": [
-  //   { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
-  // ]
 }

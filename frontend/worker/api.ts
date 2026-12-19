@@ -7,11 +7,21 @@
  *   forwarded to the RAG backend at API_ORIGIN with the /api prefix removed, so
  *   /api/ask -> ${API_ORIGIN}/ask (the existing FastAPI route).
  *
- * To run the API inside this Worker instead (Workers AI + Vectorize, etc.), replace
- * `forwardToBackend` in handleApi with your own handlers. The guards in front of it
- * (routing, same-origin check, size limits, rate limiting) and the response shaping
- * after it stay the same.
+ * When the AI and VECTORIZE bindings exist (see wrangler.jsonc), the API runs inside
+ * this Worker instead (./rag.ts: Workers AI + Vectorize) and API_ORIGIN is ignored.
+ * The guards in front of it (routing, same-origin check, size limits, rate limiting)
+ * are the same either way.
  */
+
+import {
+  ADMIN_INDEX_PATH,
+  MAX_ADMIN_BODY_BYTES,
+  handleAdminIndex,
+  handleAsk,
+  isAdmin,
+  type AiBinding,
+  type VectorizeBinding,
+} from './rag'
 
 /** Minimal shape of the Workers Rate Limiting binding. */
 interface RateLimiter {
@@ -26,6 +36,12 @@ export interface Env {
   API_SHARED_SECRET?: string
   /** Optional rate limiting binding, keyed by client IP. */
   RATE_LIMITER?: RateLimiter
+  /** Workers AI. With VECTORIZE, switches the API to run inside this Worker. */
+  AI?: AiBinding
+  /** Vectorize index holding the document chunks. */
+  VECTORIZE?: VectorizeBinding
+  /** Bearer token for POST /api/admin/index. Set with `wrangler secret put`; delete it when indexing is done. */
+  ADMIN_TOKEN?: string
 }
 
 export const API_PREFIX = '/api'
@@ -37,6 +53,8 @@ const UPLOAD_UPSTREAM_TIMEOUT_MS = 300_000
 interface Route {
   methods: readonly string[]
   body?: 'json' | 'multipart'
+  /** Overrides the default body size limit for this route. */
+  maxBytes?: number
 }
 
 /** Every API route the frontend uses. Anything else is a 404 and never reaches the backend. */
@@ -44,6 +62,7 @@ export const ROUTES: Record<string, Route> = {
   '/api/ask': { methods: ['POST'], body: 'json' },
   '/api/config': { methods: ['GET'] },
   '/api/documents': { methods: ['GET', 'POST'], body: 'multipart' },
+  [ADMIN_INDEX_PATH]: { methods: ['POST'], body: 'json', maxBytes: MAX_ADMIN_BODY_BYTES },
 }
 
 export function json(status: number, body: unknown, extra?: Record<string, string>): Response {
@@ -126,6 +145,10 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   const route = ROUTES[url.pathname]
   if (!route) return json(404, { detail: 'Not found.' })
 
+  const local = env.AI && env.VECTORIZE ? { AI: env.AI, VECTORIZE: env.VECTORIZE, ADMIN_TOKEN: env.ADMIN_TOKEN } : null
+  // The admin route only exists in local mode while ADMIN_TOKEN is set.
+  if (url.pathname === ADMIN_INDEX_PATH && (!local || !env.ADMIN_TOKEN)) return json(404, { detail: 'Not found.' })
+
   if (!route.methods.includes(request.method)) {
     return json(405, { detail: 'Method not allowed.' }, { Allow: route.methods.join(', ') })
   }
@@ -142,15 +165,32 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
       return json(415, { detail: 'Requests must be sent as application/json.' })
     }
     const length = contentLength(request)
-    const max = isUpload ? MAX_UPLOAD_BODY_BYTES : MAX_JSON_BODY_BYTES
+    const max = route.maxBytes ?? (isUpload ? MAX_UPLOAD_BODY_BYTES : MAX_JSON_BODY_BYTES)
     if (length === null) return json(411, { detail: 'Content-Length is required.' })
     if (length > max) return json(413, { detail: isUpload ? 'That file is too large.' : 'That request is too large.' })
   }
 
-  if (env.RATE_LIMITER && request.method !== 'GET') {
+  // An authorized indexing run skips the rate limit; every other caller is limited.
+  const admin = local !== null && url.pathname === ADMIN_INDEX_PATH && (await isAdmin(request, local))
+
+  if (env.RATE_LIMITER && request.method !== 'GET' && !admin) {
     const key = request.headers.get('CF-Connecting-IP') ?? 'unknown'
     const { success } = await env.RATE_LIMITER.limit({ key })
     if (!success) return json(429, { detail: 'Too many requests.' }, { 'Retry-After': '60' })
+  }
+
+  if (local) {
+    if (url.pathname === ADMIN_INDEX_PATH) {
+      return admin ? handleAdminIndex(request, local) : json(401, { detail: 'Not allowed.' })
+    }
+    if (url.pathname === '/api/ask') return handleAsk(request, local)
+    if (url.pathname === '/api/config') return json(200, { upload: { enabled: false } })
+    if (url.pathname === '/api/documents') {
+      return request.method === 'GET'
+        ? json(200, { documents: [] })
+        : json(403, { detail: 'Uploads are turned off on this site.' })
+    }
+    return json(404, { detail: 'Not found.' })
   }
 
   const timeout = url.pathname === '/api/documents' && request.method === 'POST' ? UPLOAD_UPSTREAM_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS
