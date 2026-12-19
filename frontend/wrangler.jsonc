@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The Worker name is fixed: the deployment expects exactly "unirag".
+  "name": "unirag",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    // Output of `npm run build` (Vite). Served directly with public/_headers applied.
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Unknown non-API paths fall back to index.html.
+    "not_found_handling": "single-page-application",
+    // Only API calls run the Worker script; everything else is a static asset.
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false
+
+  // Deployment fills these in (see docs/FRONTEND.md and docs/API_CONTRACT.md):
+  //
+  // "vars": {
+  //   // Public origin of the RAG backend the Worker forwards /api/* to, e.g. a
+  //   // Cloudflare Tunnel hostname in front of the FastAPI app. No trailing slash.
+  //   "API_ORIGIN": "https://unirag-api.example.com"
+  // },
+  //
+  // Secret (never in this file): `wrangler secret put API_SHARED_SECRET`
+  // Sent to the backend as the X-UniRAG-Proxy-Secret header so it can reject
+  // traffic that did not come through this Worker.
+  //
+  // "ratelimits": [
+  //   { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  // ]
+}

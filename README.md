@@ -9,7 +9,7 @@ A Retrieval-Augmented Generation (RAG) assistant that answers questions about AI
 - **Embeddings:** `all-MiniLM-L6-v2` (Sentence Transformers, 384-dim)
 - **Reranking:** `cross-encoder/ms-marco-MiniLM-L-6-v2`
 - **LLM:** Llama 3.1 8B via Ollama (runs locally)
-- **Frontend:** React, Vite, Tailwind
+- **Frontend:** React, TypeScript, Vite, Tailwind, served by the Cloudflare Worker `unirag` (see [docs/FRONTEND.md](docs/FRONTEND.md))
 
 ## How it works
 
@@ -30,8 +30,10 @@ ollama pull llama3.1:8b
 python -m scripts.reindex              # build the Qdrant collection from data/
 uvicorn app:app --reload               # API on http://localhost:8000
 
-cd frontend && npm install && npm run dev   # UI on http://localhost:5173
+cd frontend && npm install && npm run dev   # UI on http://localhost:5173 (proxies /api to :8000)
 ```
+
+The frontend calls the API same-origin under `/api`; the contract it expects is in [docs/API_CONTRACT.md](docs/API_CONTRACT.md).
 
 ## Evaluation
 

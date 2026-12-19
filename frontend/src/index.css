@@ -1,34 +1,77 @@
 @import "tailwindcss";
 
-body {
-  margin: 0;
+html,
+body,
+#root {
+  height: 100%;
 }
 
-.markdown-content p {
-  margin: 0 0 0.5em;
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
-.markdown-content p:last-child {
-  margin-bottom: 0;
+
+.markdown-content {
+  line-height: 1.6;
 }
+.markdown-content > * + * {
+  margin-top: 0.6em;
+}
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3,
+.markdown-content h4 {
+  font-weight: 600;
+  line-height: 1.3;
+}
+.markdown-content h1 { font-size: 1.15em; }
+.markdown-content h2 { font-size: 1.1em; }
+.markdown-content h3,
+.markdown-content h4 { font-size: 1em; }
 .markdown-content ul,
 .markdown-content ol {
-  margin: 0 0 0.5em;
   padding-left: 1.25em;
 }
-.markdown-content ul {
-  list-style: disc;
-}
-.markdown-content ol {
-  list-style: decimal;
+.markdown-content ul { list-style: disc; }
+.markdown-content ol { list-style: decimal; }
+.markdown-content li + li { margin-top: 0.2em; }
+.markdown-content strong { font-weight: 600; }
+.markdown-content blockquote {
+  border-left: 3px solid rgb(148 163 184 / 0.6);
+  padding-left: 0.75em;
+  color: rgb(100 116 139);
 }
 .markdown-content code {
-  background: rgba(0, 0, 0, 0.06);
+  background: rgb(15 23 42 / 0.07);
   border-radius: 0.25em;
   padding: 0.1em 0.35em;
   font-size: 0.9em;
 }
-.markdown-content pre code {
-  display: block;
-  padding: 0.75em;
+.markdown-content pre {
   overflow-x: auto;
+  border-radius: 0.5em;
+  background: rgb(15 23 42 / 0.06);
+  padding: 0.75em;
+}
+.markdown-content pre code {
+  background: transparent;
+  padding: 0;
+}
+.markdown-content table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.markdown-content th,
+.markdown-content td {
+  border: 1px solid rgb(148 163 184 / 0.5);
+  padding: 0.3em 0.6em;
+  text-align: left;
+}
+@media (prefers-color-scheme: dark) {
+  .markdown-content code,
+  .markdown-content pre { background: rgb(255 255 255 / 0.08); }
+  .markdown-content blockquote { color: rgb(148 163 184); }
 }
