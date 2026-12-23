@@ -39,8 +39,12 @@ The frontend calls the API same-origin under `/api`; the contract it expects is 
 
 `python -m scripts.evaluate_retrieval` runs 15 labelled questions (`eval/test_questions.json`) and reports hit rate@3 with and without reranking, plus average retrieval and rerank latency.
 
+## Deploying to Cloudflare
+
+The `unirag` Worker runs the whole app on Cloudflare, with hybrid search (Vectorize for meaning plus D1 full-text BM25 for keywords, merged with Reciprocal Rank Fusion) and Workers AI for embeddings, reranking and Llama 3.1 8B. See [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md).
+
 ## Roadmap
 
-- Hybrid search (BM25 + dense)
+- Hybrid search (BM25 + dense) in the local Python app (the Cloudflare version already has it)
 - Streaming responses
 - Agentic / multi-step retrieval

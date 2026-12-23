@@ -49,7 +49,9 @@
   // with `npx wrangler secret delete ADMIN_TOKEN` and the route disappears (404).
 
   // Everything above runs on the Workers Free plan with no card on file.
-  // Deployment fills these in (see docs/FRONTEND.md and docs/API_CONTRACT.md):
+  //
+  // Alternative wiring (not used): remove "ai", "vectorize" and "d1_databases" above to
+  // proxy /api/* to the FastAPI app instead (see docs/FRONTEND.md and docs/API_CONTRACT.md):
   //
   // "vars": {
   //   // Public origin of the RAG backend the Worker forwards /api/* to, e.g. a free
@@ -61,5 +63,4 @@
   // Secret (never in this file): `wrangler secret put API_SHARED_SECRET`
   // Sent to the backend as the X-UniRAG-Proxy-Secret header so it can reject
   // traffic that did not come through this Worker.
-  //
 }

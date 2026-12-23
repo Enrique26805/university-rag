@@ -8,7 +8,7 @@
  *   /api/ask -> ${API_ORIGIN}/ask (the existing FastAPI route).
  *
  * When the AI and VECTORIZE bindings exist (see wrangler.jsonc), the API runs inside
- * this Worker instead (./rag.ts: Workers AI + Vectorize) and API_ORIGIN is ignored.
+ * this Worker instead (./rag.ts: Workers AI, Vectorize and D1) and API_ORIGIN is ignored.
  * The guards in front of it (routing, same-origin check, size limits, rate limiting)
  * are the same either way.
  */
@@ -20,6 +20,7 @@ import {
   handleAsk,
   isAdmin,
   type AiBinding,
+  type D1Binding,
   type VectorizeBinding,
 } from './rag'
 
@@ -40,6 +41,8 @@ export interface Env {
   AI?: AiBinding
   /** Vectorize index holding the document chunks. */
   VECTORIZE?: VectorizeBinding
+  /** D1 database with the BM25 full-text index. Optional: without it, search is vector-only. */
+  DB?: D1Binding
   /** Bearer token for POST /api/admin/index. Set with `wrangler secret put`; delete it when indexing is done. */
   ADMIN_TOKEN?: string
 }
@@ -145,7 +148,7 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   const route = ROUTES[url.pathname]
   if (!route) return json(404, { detail: 'Not found.' })
 
-  const local = env.AI && env.VECTORIZE ? { AI: env.AI, VECTORIZE: env.VECTORIZE, ADMIN_TOKEN: env.ADMIN_TOKEN } : null
+  const local = env.AI && env.VECTORIZE ? { AI: env.AI, VECTORIZE: env.VECTORIZE, DB: env.DB, ADMIN_TOKEN: env.ADMIN_TOKEN } : null
   // The admin route only exists in local mode while ADMIN_TOKEN is set.
   if (url.pathname === ADMIN_INDEX_PATH && (!local || !env.ADMIN_TOKEN)) return json(404, { detail: 'Not found.' })
 

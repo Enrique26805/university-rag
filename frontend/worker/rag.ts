@@ -10,8 +10,10 @@
  *   ms-marco-MiniLM cross-encoder       -> Workers AI @cf/baai/bge-reranker-base
  *   Llama 3.1 8B via Ollama             -> Workers AI @cf/meta/llama-3.1-8b-instruct-fast
  *
- * Retrieval keeps the Python settings: 10 candidates from the vector index,
- * reranked down to the best 3. Chunks are indexed by scripts/index_cloudflare.py,
+ * Retrieval is hybrid: the question goes to Vectorize (meaning) and to a D1 FTS5
+ * table ranked with BM25 (exact keywords, names, numbers) at the same time. The two
+ * lists are merged with Reciprocal Rank Fusion, and the reranker picks the best 3.
+ * Without the DB binding it falls back to vector search only. Chunks are indexed by scripts/index_cloudflare.py,
  * which reuses the Python loaders and chunker and sends batches to
  * POST /api/admin/index (enabled only while the ADMIN_TOKEN secret is set).
  *
@@ -27,7 +29,13 @@ export const EMBEDDING_DIMENSIONS = 384
 const EMBEDDING_POOLING = 'cls'
 
 export const TOP_K = 3
+/** Candidates fetched from each retriever (vector and BM25). */
 export const RERANK_CANDIDATES = 10
+/** Fused candidates sent to the reranker. */
+export const FUSED_CANDIDATES = 12
+/** Reciprocal Rank Fusion constant (the usual value from Cormack et al., 2009). */
+export const RRF_K = 60
+const MAX_FTS_TERMS = 24
 export const MAX_QUESTION_LENGTH = 2000
 export const MAX_ANSWER_TOKENS = 768
 
@@ -60,14 +68,29 @@ export interface VectorizeBinding {
   ): Promise<unknown>
 }
 
+/** Minimal shape of a D1 binding. */
+export interface D1Statement {
+  bind(...values: unknown[]): D1Statement
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>
+  run(): Promise<unknown>
+}
+
+export interface D1Binding {
+  prepare(sql: string): D1Statement
+  batch(statements: D1Statement[]): Promise<unknown[]>
+}
+
 export interface RagEnv {
   AI: AiBinding
   VECTORIZE: VectorizeBinding
+  /** D1 database with the chunks_fts table (scripts/d1_schema.sql). Optional: without it, search is vector-only. */
+  DB?: D1Binding
   /** Bearer token for POST /api/admin/index. Unset means the route does not exist. */
   ADMIN_TOKEN?: string
 }
 
 interface Chunk {
+  id: string
   text: string
   source: string
   score: number
@@ -175,17 +198,92 @@ function answerText(out: unknown): string {
   return typeof content === 'string' ? content : ''
 }
 
-/** The full pipeline: embed, retrieve, rerank, generate. Mirrors rag/pipeline.py. */
-export async function answerQuestion(env: RagEnv, question: string) {
+// Common English words that add noise to keyword search. Kept short on purpose:
+// BM25 already down-weights frequent terms; this only drops the most common ones.
+const STOPWORDS = new Set(
+  ('a an and are as at be but by can could did do does for from had has have how i if in into is it its ' +
+    'me my not of on or our she so than that the their them then there these they this to was we were ' +
+    'what when where which who whom why will with would you your about does did explain describe tell')
+    .split(' '),
+)
+
+/**
+ * Turn a question into a safe FTS5 query: words only, each quoted (so FTS5 syntax
+ * in the question, such as NEAR, *, : or quotes, is never interpreted), joined by OR.
+ * Returns null when nothing searchable is left.
+ */
+export function buildFtsQuery(question: string): string | null {
+  const words = question.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? []
+  const terms: string[] = []
+  for (const w of words) {
+    if (STOPWORDS.has(w) || (w.length < 2 && !/\d/.test(w))) continue
+    if (!terms.includes(w)) terms.push(w)
+    if (terms.length >= MAX_FTS_TERMS) break
+  }
+  return terms.length ? terms.map((t) => `"${t}"`).join(' OR ') : null
+}
+
+async function vectorSearch(env: RagEnv, question: string): Promise<Chunk[]> {
   const [vector] = await embed(env, [question])
   const result = await env.VECTORIZE.query(vector!, { topK: RERANK_CANDIDATES, returnMetadata: 'all' })
-
-  const candidates: Chunk[] = []
+  const chunks: Chunk[] = []
   for (const m of result?.matches ?? []) {
     const text = m.metadata?.text
     const source = m.metadata?.source
-    if (typeof text === 'string' && text && typeof source === 'string') candidates.push({ text, source, score: m.score })
+    if (typeof text === 'string' && text && typeof source === 'string') chunks.push({ id: m.id, text, source, score: m.score })
   }
+  return chunks
+}
+
+/** BM25 keyword search over D1 FTS5. Never throws: a failure means "no keyword hits". */
+async function keywordSearch(env: RagEnv, question: string): Promise<Chunk[]> {
+  if (!env.DB) return []
+  const match = buildFtsQuery(question)
+  if (!match) return []
+  try {
+    const { results } = await env.DB.prepare(
+      'SELECT id, source, text, bm25(chunks_fts) AS score FROM chunks_fts WHERE chunks_fts MATCH ?1 ORDER BY score LIMIT ?2',
+    )
+      .bind(match, RERANK_CANDIDATES)
+      .all<{ id: unknown; source: unknown; text: unknown; score: unknown }>()
+    const chunks: Chunk[] = []
+    for (const r of results ?? []) {
+      if (typeof r.id === 'string' && typeof r.text === 'string' && r.text && typeof r.source === 'string') {
+        // bm25() is lower-is-better; flip it so higher means more relevant, like the other scores.
+        chunks.push({ id: r.id, text: r.text, source: r.source, score: typeof r.score === 'number' ? -r.score : 0 })
+      }
+    }
+    return chunks
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'keyword_search_failed', error: error instanceof Error ? error.message.slice(0, 80) : 'unknown' }))
+    return []
+  }
+}
+
+/**
+ * Reciprocal Rank Fusion: each list contributes 1 / (RRF_K + rank) per chunk, so a
+ * chunk found by both retrievers rises to the top without comparing their raw scores.
+ */
+export function fuse(lists: Chunk[][], limit = FUSED_CANDIDATES): Chunk[] {
+  const merged = new Map<string, { chunk: Chunk; score: number }>()
+  for (const list of lists) {
+    list.forEach((chunk, index) => {
+      const add = 1 / (RRF_K + index + 1)
+      const seen = merged.get(chunk.id)
+      if (seen) seen.score += add
+      else merged.set(chunk.id, { chunk, score: add })
+    })
+  }
+  return [...merged.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ chunk, score }) => ({ ...chunk, score }))
+}
+
+/** The full pipeline: hybrid retrieve, rerank, generate. Mirrors rag/pipeline.py. */
+export async function answerQuestion(env: RagEnv, question: string) {
+  const [vectorHits, keywordHits] = await Promise.all([vectorSearch(env, question), keywordSearch(env, question)])
+  const candidates = fuse([vectorHits, keywordHits])
 
   if (candidates.length === 0) {
     return { question, answer: NO_ANSWER, sources: [], retrieved_chunks: 0 }
@@ -281,7 +379,31 @@ export function parseIndexBatch(body: unknown): { chunks: IndexChunk[] } | { err
   return { chunks }
 }
 
-/** POST /api/admin/index: embed a batch of chunks and upsert them. Caller has checked isAdmin. */
+/** D1 allows 100 bound parameters per query; 4 per row keeps each INSERT under it. */
+const D1_ROWS_PER_INSERT = 25
+
+/**
+ * Replace these chunks in the FTS5 table: one DELETE and a few multi-row INSERTs in a
+ * single batch (one transaction), so a batch stays well inside D1's per-invocation
+ * query limit on the Free plan.
+ */
+export async function writeKeywordIndex(db: D1Binding, chunks: IndexChunk[]): Promise<void> {
+  const statements: D1Statement[] = [
+    db.prepare(`DELETE FROM chunks_fts WHERE id IN (${chunks.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...chunks.map((c) => c.id)),
+  ]
+  for (let start = 0; start < chunks.length; start += D1_ROWS_PER_INSERT) {
+    const rows = chunks.slice(start, start + D1_ROWS_PER_INSERT)
+    const values = rows.map((_, i) => `(?${i * 4 + 1}, ?${i * 4 + 2}, ?${i * 4 + 3}, ?${i * 4 + 4})`).join(', ')
+    statements.push(
+      db
+        .prepare(`INSERT INTO chunks_fts (id, source, chunk_id, text) VALUES ${values}`)
+        .bind(...rows.flatMap((c) => [c.id, c.source, c.chunk_id, c.text])),
+    )
+  }
+  await db.batch(statements)
+}
+
+/** POST /api/admin/index: embed a batch of chunks and upsert them into both indexes. Caller has checked isAdmin. */
 export async function handleAdminIndex(request: Request, env: RagEnv): Promise<Response> {
   let body: unknown
   try {
@@ -301,7 +423,8 @@ export async function handleAdminIndex(request: Request, env: RagEnv): Promise<R
         metadata: { text: c.text, source: c.source, chunk_id: c.chunk_id },
       })),
     )
-    return jsonResponse(200, { upserted: parsed.chunks.length })
+    if (env.DB) await writeKeywordIndex(env.DB, parsed.chunks)
+    return jsonResponse(200, { upserted: parsed.chunks.length, keyword_index: Boolean(env.DB) })
   } catch (error) {
     console.error(JSON.stringify({ event: 'index_failed', error: error instanceof Error ? error.message.slice(0, 80) : 'unknown' }))
     return jsonResponse(503, { detail: 'Indexing failed. Try this batch again.' })

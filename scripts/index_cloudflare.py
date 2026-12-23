@@ -4,7 +4,7 @@ Index data/ into the deployed "unirag" Worker's Vectorize index.
 It reuses the same loaders and chunker as scripts/reindex.py (PyMuPDF for PDFs,
 1000-character chunks with 200 overlap) and sends the chunks, 50 at a time, to
 POST /api/admin/index on the Worker, which embeds them with Workers AI and
-stores them in Vectorize. No Cloudflare API token is needed.
+stores them in Vectorize (vector search) and in D1 (BM25 keyword search). No Cloudflare API token is needed.
 
 Setup (once per indexing run):
     cd frontend
@@ -112,7 +112,8 @@ def main():
         batch = payload[start : start + BATCH_SIZE]
         result = post_batch(base_url, token, batch)
         done += result.get("upserted", 0)
-        print(f"Indexed {done}/{len(payload)} chunks")
+        keyword = "" if result.get("keyword_index") else " (keyword index missing: check the DB binding)"
+        print(f"Indexed {done}/{len(payload)} chunks{keyword}")
 
     print("Done. Vectorize takes a few seconds to make new chunks searchable.")
     print("Remember: cd frontend && npx wrangler secret delete ADMIN_TOKEN")
