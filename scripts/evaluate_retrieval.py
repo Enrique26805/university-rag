@@ -1,5 +1,6 @@
 """
-Evaluate retrieval hit rate and latency with vs. without cross-encoder reranking.
+Evaluate retrieval hit rate and latency: vector-only vs. hybrid (vector + BM25),
+each with and without cross-encoder reranking.
 
 Run from the project root:
     python -m scripts.evaluate_retrieval
@@ -54,6 +55,7 @@ def main():
 
     rows = []
     retrieval_times = []
+    keyword_times = []
     rerank_times = []
 
     try:
@@ -61,64 +63,80 @@ def main():
             question = item["question"]
             expected_source = item["expected_source"]
 
-            reranked_chunks = retrieve_context(question, client, rerank=True)
-            reranked_events = read_new_log_events(log_file)
-            retrieval_event = find_event(reranked_events, "retrieval_completed")
-            rerank_event = find_event(reranked_events, "rerank_completed")
+            hybrid_reranked = retrieve_context(question, client, rerank=True, hybrid=True)
+            events = read_new_log_events(log_file)
+            retrieval_event = find_event(events, "retrieval_completed")
+            keyword_event = find_event(events, "keyword_search_completed")
+            rerank_event = find_event(events, "rerank_completed")
             if retrieval_event:
                 retrieval_times.append(retrieval_event["retrieval_time_ms"])
+            if keyword_event:
+                keyword_times.append(keyword_event["keyword_time_ms"])
             if rerank_event:
                 rerank_times.append(rerank_event["rerank_time_ms"])
 
-            raw_chunks = retrieve_context(question, client, rerank=False)
+            runs = {
+                "vector_raw": retrieve_context(question, client, rerank=False, hybrid=False),
+                "vector_rerank": retrieve_context(question, client, rerank=True, hybrid=False),
+                "hybrid_raw": retrieve_context(question, client, rerank=False, hybrid=True),
+            }
             read_new_log_events(log_file)  # drain, not used for averages
 
-            rows.append(
-                {
-                    "question": question,
-                    "expected_source": expected_source,
-                    "raw_hit": is_hit(raw_chunks, expected_source),
-                    "reranked_hit": is_hit(reranked_chunks, expected_source),
-                }
-            )
+            row = {"question": question, "expected_source": expected_source}
+            for name, chunks in runs.items():
+                row[name] = is_hit(chunks, expected_source)
+            row["hybrid_rerank"] = is_hit(hybrid_reranked, expected_source)
+            rows.append(row)
     finally:
         log_file.close()
         client.close()
 
-    print_report(rows, retrieval_times, rerank_times)
+    print_report(rows, retrieval_times, keyword_times, rerank_times)
 
 
-def print_report(rows, retrieval_times, rerank_times):
+COLUMNS = [
+    ("vector_raw", "Vector"),
+    ("vector_rerank", "Vec+RR"),
+    ("hybrid_raw", "Hybrid"),
+    ("hybrid_rerank", "Hyb+RR"),
+]
+
+
+def average(values):
+    return sum(values) / len(values) if values else 0
+
+
+def print_report(rows, retrieval_times, keyword_times, rerank_times):
     total = len(rows)
-    raw_hits = sum(1 for r in rows if r["raw_hit"])
-    reranked_hits = sum(1 for r in rows if r["reranked_hit"])
-
-    avg_retrieval_ms = sum(retrieval_times) / len(retrieval_times) if retrieval_times else 0
-    avg_rerank_ms = sum(rerank_times) / len(rerank_times) if rerank_times else 0
 
     print("=" * 80)
-    print("RETRIEVAL EVALUATION SUMMARY")
+    print("RETRIEVAL EVALUATION SUMMARY (hit rate@3)")
     print("=" * 80)
-    print(f"Questions evaluated:        {total}")
-    print(f"Raw (no rerank) hit rate:   {raw_hits}/{total} ({100 * raw_hits / total:.1f}%)")
-    print(f"Reranked hit rate:          {reranked_hits}/{total} ({100 * reranked_hits / total:.1f}%)")
-    print(f"Avg retrieval_time_ms:      {avg_retrieval_ms:.2f} ms  (Qdrant fetch, reranked-path run)")
-    print(f"Avg rerank_time_ms:         {avg_rerank_ms:.2f} ms  (cross-encoder scoring)")
+    print(f"Questions evaluated:          {total}")
+    labels = {
+        "vector_raw": "Vector only, no rerank:",
+        "vector_rerank": "Vector only, reranked:",
+        "hybrid_raw": "Hybrid (vector + BM25), no rerank:",
+        "hybrid_rerank": "Hybrid (vector + BM25), reranked:",
+    }
+    for key, label in labels.items():
+        hits = sum(1 for r in rows if r[key])
+        print(f"{label:<36}{hits}/{total} ({100 * hits / total:.1f}%)")
+    print(f"Avg retrieval_time_ms:        {average(retrieval_times):.2f} ms  (embedding + Qdrant)")
+    print(f"Avg keyword_time_ms:          {average(keyword_times):.2f} ms  (BM25)")
+    print(f"Avg rerank_time_ms:           {average(rerank_times):.2f} ms  (cross-encoder scoring)")
     print()
     print("PER-QUESTION BREAKDOWN")
     print("-" * 80)
-    header = f"{'#':<3} {'Raw':<5} {'Rerank':<7} {'Expected Source':<28} Question"
+    header = f"{'#':<3} " + " ".join(f"{label:<7}" for _, label in COLUMNS) + f" {'Expected Source':<26} Question"
     print(header)
     print("-" * 80)
     for i, row in enumerate(rows, start=1):
-        raw_mark = "HIT" if row["raw_hit"] else "miss"
-        reranked_mark = "HIT" if row["reranked_hit"] else "miss"
+        marks = " ".join(f"{('HIT' if row[key] else 'miss'):<7}" for key, _ in COLUMNS)
         question_preview = row["question"]
-        if len(question_preview) > 60:
-            question_preview = question_preview[:57] + "..."
-        print(
-            f"{i:<3} {raw_mark:<5} {reranked_mark:<7} {row['expected_source']:<28} {question_preview}"
-        )
+        if len(question_preview) > 40:
+            question_preview = question_preview[:37] + "..."
+        print(f"{i:<3} {marks} {row['expected_source']:<26} {question_preview}")
     print("=" * 80)
 
 

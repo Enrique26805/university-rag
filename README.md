@@ -7,6 +7,7 @@ A Retrieval-Augmented Generation (RAG) assistant that answers questions about AI
 - **Backend:** Python, FastAPI, Pydantic
 - **Vector database:** Qdrant (local, cosine similarity)
 - **Embeddings:** `all-MiniLM-L6-v2` (Sentence Transformers, 384-dim)
+- **Keyword search:** BM25 (in-memory, no extra dependency)
 - **Reranking:** `cross-encoder/ms-marco-MiniLM-L-6-v2`
 - **LLM:** Llama 3.1 8B via Ollama (runs locally)
 - **Frontend:** React, TypeScript, Vite, Tailwind, served by the Cloudflare Worker `unirag` (see [docs/FRONTEND.md](docs/FRONTEND.md))
@@ -15,7 +16,7 @@ A Retrieval-Augmented Generation (RAG) assistant that answers questions about AI
 
 1. **Ingestion:** PDFs (PyMuPDF) and Markdown files from `data/` are loaded and split into 1000-character chunks with 200-character overlap.
 2. **Indexing:** chunks are batch-embedded and upserted into Qdrant with their source metadata.
-3. **Retrieval:** the question is embedded, the top 10 candidates are fetched from Qdrant, then reranked by a cross-encoder down to the top 3.
+3. **Retrieval (hybrid):** the question is embedded and the top 10 chunks are fetched from Qdrant; at the same time a BM25 keyword index over the same chunks returns its top 10. The two lists are merged with Reciprocal Rank Fusion (k = 60), and a cross-encoder reranks the best 12 down to the top 3. The BM25 index is built in memory from Qdrant's payloads and rebuilds itself when the collection changes; set `HYBRID_SEARCH = False` in `config/settings.py` for vector-only.
 4. **Generation:** a grounded prompt instructs the LLM to answer only from the retrieved context (or say it doesn't know).
 5. **Response:** the API returns the answer, the source documents with scores, and the number of chunks used.
 
@@ -37,7 +38,7 @@ The frontend calls the API same-origin under `/api`; the contract it expects is 
 
 ## Evaluation
 
-`python -m scripts.evaluate_retrieval` runs 15 labelled questions (`eval/test_questions.json`) and reports hit rate@3 with and without reranking, plus average retrieval and rerank latency.
+`python -m scripts.evaluate_retrieval` runs 15 labelled questions (`eval/test_questions.json`) and reports hit rate@3 for vector-only and hybrid search, each with and without reranking, plus average retrieval, BM25 and rerank latency.
 
 ## Deploying to Cloudflare
 
@@ -45,6 +46,5 @@ The `unirag` Worker runs the whole app on Cloudflare, with hybrid search (Vector
 
 ## Roadmap
 
-- Hybrid search (BM25 + dense) in the local Python app (the Cloudflare version already has it)
 - Streaming responses
 - Agentic / multi-step retrieval
